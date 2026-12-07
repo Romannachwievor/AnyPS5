@@ -16,7 +16,7 @@ Um 16:14 lief der Mac auf Akku, deshalb habe ich den ersten Start in Phase 0 abg
 - Codex-Review (Sol, high): 5 Funde. 2 Testfunde umgesetzt (Queue-Wait-Zähler; Timeout zählt im Host-Assert nicht als exakt). 2 als bewusste Grenze in die Debt-Zeile übernommen: Der Validation-Layer meldet die geleakten Objekte bei `vkDestroyDevice`, und eine nie fertige Probe kann einen späteren Gerätewechsel blockieren. Den fünften Fund (Skipped-Status) behebt der eigene ctest-Eintrag.
 
 ## CI je PR
-Stand 18:17 (`gh pr checks`), kein Check rot, kein PR CONFLICTING:
+Stand 18:53: Die CI-Warteschlange im Upstream-Repo ist voll. `gh run list --status queued` zeigt über 200 wartende Läufe, der Build-Lauf von #29609 (47870459323) steht seit 17:45 CET auf queued. #24714 c27df750d5 und #29609 haben deshalb noch kein Ergebnis. Stand 18:17 (`gh pr checks`), kein Check rot, kein PR CONFLICTING:
 - #24714 66289fba97 (vor dem letzten Push): 1 pass, 3 pending (eligibility, library-portability, report).
 - #29609 cd7691524e: 3 pending (dieselben drei Jobs).
 - #29545 5ed518abbc: 3 pass, 3 pending, 6 skipping. Die pending-Jobs hängen dort schon seit dem Vormittag, wahrscheinlich warten sie auf eine Freigabe.
