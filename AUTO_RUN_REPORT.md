@@ -1,7 +1,7 @@
 # AnyPS5 Lauf 2026-12-07b (lead, 16:14 / Neustart 17:01, Ende 18:20 CET)
 
 ## Ampel
-Gelb. #24714 (head c27df750d5) und ein neuer macOS-Fix sind gepusht. Die CI beider PRs lief beim Abschluss noch, und ein Messkommentar wurde nicht gepostet.
+Gelb. #24714 (head c27df750d5) und ein neuer macOS-Fix sind gepusht. Die CI beider PRs wartete beim Abschluss (20:25) noch in der vollen Upstream-Warteschlange.
 
 ## Ergebnis
 Um 16:14 lief der Mac auf Akku, deshalb habe ich den ersten Start in Phase 0 abgebrochen. Um 17:01 hat Roman den Akkubetrieb erlaubt, und ich habe neu gestartet. In #24714 wartet die Startprobe nach einem Fence-Timeout nicht mehr auf die Queue: Sie loggt eine Warnung, nimmt den range-reduzierten exp2 und lässt ihre Ressourcen absichtlich liegen. Neuer Draft #29609 behebt `guest_math` auf macOS. run_report und file_streams haben schon Besitzer.
@@ -35,14 +35,14 @@ Stand 18:53: Die CI-Warteschlange im Upstream-Repo ist voll. `gh run list --stat
 
 ## Hindernisse
 - Akku: Der erste Start brach in Phase 0 ab. Neustart 17:01 auf Romans ausdrückliche Freigabe, weiter auf Akku. Das ist eine Abweichung von "muss AC Power zeigen".
-- Den Messkommentar auf dem Herkunfts-PR #26108 hat der Auto-Mode-Classifier von Claude Code abgelehnt ("Unsanctioned Communication"). Ich habe ihn nicht umgangen. Text: guest_math/origin-comment.md.
+- Den Messkommentar auf dem Herkunfts-PR #26108 hat der Auto-Mode-Classifier zuerst abgelehnt. Nach Romans Freigabe ist er gepostet: https://github.com/boykopovar/AnyPS5/pull/26108#issuecomment-7493841113
 - `/codex:review` als Slash-Befehl konnte ich nicht auslösen. Ersatz war `codex exec -s read-only` mit Sol, wie die Run-Datei erlaubt.
 - Hook-Prüfung in Phase 0 erledigt: Im Repo liegen `pre-commit`, `pre-push` und `post-checkout`. Der Claude-Hook anyps5-maintainer-guard hat den Test-Commit mit umgebogenem Hook-Pfad auf /dev/null blockiert ("blockiert (hook-umgehung)"), wie verlangt. Er blockiert auch Befehle, die den Namen dieser Git-Option nur als Text enthalten, außerdem `gh api`-Schreibzugriffe. Den Fork-Bericht habe ich deshalb per Git-Push aktualisiert.
 - Abweichung von ~/.claude/CLAUDE.md: Ich habe den Wächter nicht gekickstartet, weil RUN-lead-2026-12-06 kickstart verbietet.
 - Die Build-Tests liefen gegen main ddf0a6da05. Upstream main stand zum Ende auf b3fa8ca8d6. #29609 ist auf b3fa8ca8d6 aufgesetzt, und den Fix habe ich dort nicht noch einmal gebaut.
 
 ## Braucht Roman
-- Messkommentar auf #26108 freigeben oder selbst posten (Text in guest_math/origin-comment.md). Dafür braucht es eine Freigaberegel für `gh pr comment` auf fremden PRs.
+- Nichts offen.
 
 ## Nächste Schritte
 - CI von #24714 und #29609 prüfen (`gh pr checks`).
