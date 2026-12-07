@@ -1,47 +1,55 @@
-# AnyPS5 Lauf 2026-12-07b (lead, 16:14–16:30 CET)
+# AnyPS5 Lauf 2026-12-07b (lead, 16:14 / Neustart 17:01, Ende 18:20 CET)
 
 ## Ampel
-Rot: abgebrochen in Phase 0.
+Gelb. #24714 und ein neuer macOS-Fix sind gepusht. Die CI beider PRs lief beim Abschluss noch, und ein Messkommentar wurde nicht gepostet.
 
 ## Ergebnis
-Der Mac lief beim Start auf Akku (`pmset -g batt`: "Battery Power", 78 %, entladend), Phase 0 verlangt "AC Power". Ich habe 10 min gewartet (16:15–16:25, Abfrage alle 30 s); um 16:24:57 weiter Akku bei 76 %. Nach der Regel aus RUN-lead-2026-12-06 ("sonst beenden") habe ich keinen Build, keinen Test und keinen Codex-Job gestartet und nichts gepusht oder kommentiert.
+Um 16:14 lief der Mac auf Akku, deshalb habe ich den ersten Start in Phase 0 abgebrochen. Um 17:01 hat Roman den Akkubetrieb erlaubt, und ich habe neu gestartet. In #24714 wartet die Startprobe nach einem Fence-Timeout nicht mehr auf die Queue: Sie loggt eine Warnung, nimmt den range-reduzierten exp2 und lässt ihre Ressourcen absichtlich liegen. Neuer Draft #29609 behebt `guest_math` auf macOS. run_report und file_streams haben schon Besitzer.
 
 ## #24714 Fence-Timeout
-Nicht begonnen. Branch fix/shader-exp2-rdna-precision steht unverändert auf 6ac66d2ee6.
+- Gepusht: Fast-Forward 6ac66d2ee6..66289fba97 (cf85a69369 Fix, 66289fba97 Test). Kommentar: https://github.com/boykopovar/AnyPS5/pull/24714#issuecomment-7488479687
+- Umsetzung: neue Funktion `WaitForFloat32Exp2Probe(context, fence, timeoutNanos)`. Bei `VK_TIMEOUT` gibt sie eine Warnung aus und liefert `false`. `DispatchProbe` hält alle GPU-Objekte in einem Heap-Objekt und gibt es bei Timeout per `release()` auf. `ProbeFloat32HostExp2` liefert dann `timedOut`, und `VulkanDevice` setzt `float32HostExp2 = !timedOut && mismatches == 0`. Ohne Timeout bleibt der Pfad gleich: gleiche Freigabereihenfolge, gleiches Ergebnis. Code-Kommentar und Debt-Zeile sind drin. Eine neue Umgebungsvariable gibt es nicht, der Timeout ist Parameter mit Default 10 s.
+- Test (in `agc_driver_float16_nan_probe`): ein nie signalisierter Fence mit Timeout 0. Die Funktion muss innerhalb von 5 s zurückkommen (sonst `_Exit(1)`), `false` liefern und keinen `vkQueueWaitIdle` aufrufen (gezählt über einen umgehängten `deviceProc`). Der Fence muss `VK_NOT_READY` bleiben.
+- Mutationen, alle rot (Failed): alte Logik (Idle + throw), `return true` bei Timeout, Idle-Aufruf mit `return false`.
+- Verschränkte Messung ohne Validation, 1-min-Last max 2,92: `agc_driver_label_after_import_copy` main ddf0a6da05 0/12, PR 0/12. `request_serializer` 20/20. Validation (Layer eingefügt, kein "not found"): main und PR je 0 `VUID-`.
+- Einschränkung: `agc_driver_float16_nan_probe` meldet auf dem M1 "Skipped", weil f16 fehlt. Die exp2- und Timeout-Prüfungen laufen davor. Belege: Warnzeile im Log, und jede Mutation macht den Test rot.
+- Codex-Review (Sol, high): 5 Funde. 2 Testfunde umgesetzt (Queue-Wait-Zähler; Timeout zählt im Host-Assert nicht als exakt). 2 als bewusste Grenze in die Debt-Zeile übernommen: Der Validation-Layer meldet die geleakten Objekte bei `vkDestroyDevice`, und eine nie fertige Probe kann einen späteren Gerätewechsel blockieren. 1 nur notiert: der Skipped-Status.
 
-## CI je PR (nur gelesen, 16:16)
-| PR | Zustand | Checks |
-|---|---|---|
-| #24714 | open, MERGEABLE | 1 pass |
-| #29545 | draft, MERGEABLE | 3 pass, 3 pending, 6 skipping |
-| #29375 | draft, MERGEABLE | 4 pass, 7 skipping |
-| #29387 | draft, MERGEABLE | 17 pass, 2 skipping |
-| #29388 | draft, MERGEABLE | 4 pass, 7 skipping |
-| #24065 | open, MERGEABLE | 5 pass, 7 skipping |
-| #24064 | open, MERGEABLE | 5 pass, 7 skipping |
-
-Kein Check rot, kein PR CONFLICTING. Details: pr-status.txt.
+## CI je PR
+Stand 18:17 (`gh pr checks`), kein Check rot, kein PR CONFLICTING:
+- #24714 66289fba97: 1 pass, 3 pending (eligibility, library-portability, report).
+- #29609 cd7691524e: 3 pending (dieselben drei Jobs).
+- #29545 5ed518abbc: 3 pass, 3 pending, 6 skipping. Die pending-Jobs hängen dort schon seit dem Vormittag, wahrscheinlich warten sie auf eine Freigabe.
+- #29375: 4 pass, 7 skipping. #29387: 17 pass, 2 skipping. #29388: 4 pass, 7 skipping. Alle drei approved und MERGEABLE, kein Eingriff.
+- #24065 und #24064: je 5 pass, 7 skipping, MERGEABLE.
 
 ## Reviews und Kommentare seit 11:55
-Nur gelesen, nichts beantwortet:
-- #24714: APPROVE von MarcZX10, 12:34 CET (pullrequestreview-6220450586).
-- #29545: Kommentar des pr-overlap-Bots, 13:07 CET (issuecomment-7481503104). Noch nicht ausgewertet, Konflikte mit #12688 und #12700 ungeprüft.
-Keine neuen Antworten von Roman auf #28438 oder #24714.
+- #24714: APPROVE von MarcZX10 (pullrequestreview-6220450586). Keine Frage offen.
+- #29545: Den Overlap-Bot (issuecomment-7481503104) habe ich ausgewertet. #12688 und #12700 schreiben `connect_nid_postfix` auf einer alten Basis neu (Hunk ab Zeile 1865, bei uns 2412). Beide sind schon CONFLICTING mit main, unsere 3 Zeilen liegen in demselben Block. Keine Aktion, der PR bleibt Draft (kein APPROVE).
+- Keine neuen Antworten von Roman auf #28438 oder #24714. Ich habe nichts beantwortet, weil nichts offen war.
 
 ## Phase 3
-Nicht begonnen (run_report, guest_math, file_streams bleiben offen).
+- run_report (`child-uncaught-missing-function`): übersprungen. Das ist Ursache 3 aus Issue #21538: `NotImplemented` wirft aus Host-Code über libc++abi. simonbronk hat sie am 19.11. bearbeitet und dabei Regressionen gefunden (http2, libressl), und #22091 nennt den Fall weiter offen. Ein kleiner Fix ist das nicht.
+- guest_math: neuer Draft https://github.com/boykopovar/AnyPS5/pull/29609, head cd7691524e. Ursache: AppleClang faltet in `LogfMsun` die Integer-Nullprüfung zu `ucomiss x, 0.0`, und unter DAZ (MXCSR 0x9fc0) gilt das Denormal dann als 0. Ergebnis war +inf mit Flags 0x9fc4, erwartet sind 0x42d2b77c und 0x9fe0. Linux- und Windows-CI bauen mit GCC und falten nicht. Fix: `-fdenormal-fp-math=dynamic` für Math.cpp, nur unter Clang. Auf main rot, mit Fix 20/20 seriell grün. Von 33 gebauten verwandten Tests unterscheidet sich nur `guest_math` (`guest_libcxx_to_string_float` ist auf beiden rot). Herkunft #26108 (IvanFogel, Commit 916cb911eb). Sonnet-Review: APPROVE.
+- file_streams: Besitzer #29439 (magnub). Mit #29439 lokal auf ddf0a6da05 gemergt 5/5 grün, ohne rot. Kein eigener PR.
 
 ## Hindernisse
-- Kein Netzteil. Die Regel verlangt AC Power, also Abbruch.
-- Abweichung: ~/.claude/CLAUDE.md sagt, nach dem Setzen von goal.lock den Wächter per kickstart anzustoßen. RUN-lead-2026-12-06 verbietet kickstart. Ich bin der Run-Datei gefolgt und habe nicht gekickstartet.
-- Build-Baum auf origin/main 41addc34dc gesetzt, Submodule nicht aktualisiert (kein Build in diesem Lauf). Der nächste Lauf braucht `git submodule update --init --recursive --jobs 8`.
-- Hook-Prüfung und Smoke-Test nicht ausgeführt, weil der Lauf vorher endete.
+- Akku: Der erste Start brach in Phase 0 ab. Neustart 17:01 auf Romans ausdrückliche Freigabe, weiter auf Akku. Das ist eine Abweichung von "muss AC Power zeigen".
+- Den Messkommentar auf dem Herkunfts-PR #26108 hat der Auto-Mode-Classifier von Claude Code abgelehnt ("Unsanctioned Communication"). Ich habe ihn nicht umgangen. Text: guest_math/origin-comment.md.
+- `/codex:review` als Slash-Befehl konnte ich nicht auslösen. Ersatz war `codex exec -s read-only` mit Sol, wie die Run-Datei erlaubt.
+- Hooks nicht umgangen. Die Guard-Prüfung blockierte wie verlangt den Commit mit umgebogenem Hook-Pfad. Sie blockiert auch jeden Befehl, der nur den Namen dieser Git-Option enthält, sogar in Berichtstext.
+- Abweichung von ~/.claude/CLAUDE.md: Ich habe den Wächter nicht gekickstartet, weil RUN-lead-2026-12-06 kickstart verbietet.
+- Die Build-Tests liefen gegen main ddf0a6da05. Upstream main stand zum Ende auf b3fa8ca8d6. #29609 ist auf b3fa8ca8d6 aufgesetzt, und den Fix habe ich dort nicht noch einmal gebaut.
 
 ## Braucht Roman
-- Netzteil anschließen, bevor der Lauf neu startet.
+- Messkommentar auf #26108 freigeben oder selbst posten (Text in guest_math/origin-comment.md). Dafür braucht es eine Freigaberegel für `gh pr comment` auf fremden PRs.
 
 ## Nächste Schritte
-- RUN-lead-2026-12-07b unverändert neu starten, wenn der Mac am Netz hängt. Die Phasen 1–3 sind komplett offen.
+- CI von #24714 und #29609 prüfen (`gh pr checks`).
+- #24714 hat ein APPROVE. Nach grüner CI kann er gemergt werden, sobald ein Maintainer das tut.
 
 ## Messung
-Codex-Jobs: 0. Claude-Subagents: 0. Last beim Start 2,71 (1 min). Neustart 2026-12-06 22:23, also mehr als 2 h vor dem Start.
+- Codex: Smoke-Test Sol medium 58 s, 162.650 Tokens. Review Sol high 344 s, 332.884 Tokens. Nachbesserungen: 1 Runde (2 Testfunde). Funde im Cross-Review: 5.
+- Claude-Subagents: 1 reviewer-cross auf Sonnet (21 s, 28.469 Tokens). Explore/Haiku: 0, Phase 2 war mit `gh` kurz genug.
+- Höchste 1-min-Last während der Messungen: 2,92. Nach dem Build lag sie bei 19,4, gemessen habe ich erst unter 3.
+- Neustart des Macs: 2026-12-06 22:23, mehr als 2 h vor dem Start.
