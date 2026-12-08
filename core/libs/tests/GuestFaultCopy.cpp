@@ -306,7 +306,11 @@ static void RequireShortFaultPrefixes() {
 }
 
 static void RequireShortBusFaults() {
+#ifdef __APPLE__
+    const long page = std::max(sysconf(_SC_PAGESIZE), 16384L);
+#else
     const long page = sysconf(_SC_PAGESIZE);
+#endif
     Require(page > 0);
     FILE* file = std::tmpfile();
     Require(file != nullptr);
