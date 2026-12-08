@@ -153,7 +153,7 @@ void Chain(int signal, siginfo_t* info, void* context) {
         return;
     }
 #ifdef __APPLE__
-    const bool sent = info != nullptr && info->si_code >= SI_USER;
+    const bool sent = info != nullptr && (info->si_code <= 0 || info->si_code >= SI_USER);
 #else
     const bool sent = info != nullptr && info->si_code <= 0;
 #endif
