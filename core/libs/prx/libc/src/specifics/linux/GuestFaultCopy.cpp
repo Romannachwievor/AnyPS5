@@ -153,19 +153,16 @@ void Chain(int signal, siginfo_t* info, void* context) {
         return;
     }
 #ifdef __APPLE__
-    if (previous.sa_handler == SIG_IGN) return;
+    const bool sent = info != nullptr && info->si_code >= SI_USER;
 #else
-    if (info != nullptr && info->si_code <= 0 && previous.sa_handler == SIG_IGN) return;
+    const bool sent = info != nullptr && info->si_code <= 0;
 #endif
+    if (sent && previous.sa_handler == SIG_IGN) return;
     struct sigaction fallback{};
     fallback.sa_handler = SIG_DFL;
     sigemptyset(&fallback.sa_mask);
     sigaction(signal, &fallback, nullptr);
-#ifdef __APPLE__
-    raise(signal);
-#else
-    if (info != nullptr && info->si_code <= 0) raise(signal);
-#endif
+    if (sent) raise(signal);
 }
 
 void OnCopyFault(int signal, siginfo_t* info, void* context) {
