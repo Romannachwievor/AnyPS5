@@ -44,6 +44,9 @@
 #include <sys/mman.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
+#if defined(__x86_64__)
+#include "prx/libc/include/specifics/linux/GuestFaultCopy.hpp"
+#endif
 #endif
 
 #if (defined(__linux__) && defined(PAGEMAP_SCAN) && defined(UFFD_FEATURE_WP_ASYNC)) || defined(__APPLE__)
@@ -1533,6 +1536,9 @@ private:
     }
 
     static void fault(int signal, siginfo_t* info, void* context) {
+#if defined(__x86_64__)
+        if (GuestFaultCopy::Resume(info, context)) return;
+#endif
         auto& watch = Get();
         const bool write = isWriteFault(info, context);
         if (info->si_code > 0 && info->si_code < SI_USER && watch.resolveTrap(reinterpret_cast<std::uintptr_t>(info->si_addr), write)) return;

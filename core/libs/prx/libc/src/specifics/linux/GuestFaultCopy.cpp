@@ -1,17 +1,25 @@
-#if defined(__linux__) && defined(__x86_64__)
+#if (defined(__linux__) || defined(__APPLE__)) && defined(__x86_64__)
 #include "prx/libc/include/specifics/linux/GuestFaultCopy.hpp"
 
 #include <atomic>
 #include <csignal>
 #include <cstdlib>
+#include <iterator>
+#ifdef __APPLE__
+#include <cstdint>
+#include <pthread.h>
+#include <sys/ucontext.h>
+#else
 #include <sys/syscall.h>
 #include <unistd.h>
-#include <iterator>
 #include <ucontext.h>
+#endif
 
 extern "C" {
 std::size_t GuestFaultCopyBytes(void* destination, const void* source, std::size_t bytes);
+#ifdef __linux__
 extern const char GuestFaultCopyAccess[];
+#endif
 extern const char GuestFaultCopyLoad[];
 extern const char GuestFaultCopyStore[];
 extern const char GuestFaultCopyWordLoad[];
@@ -19,7 +27,38 @@ extern const char GuestFaultCopyWordStore[];
 extern const char GuestFaultCopyResume[];
 }
 
+#ifdef __APPLE__
+#define COPY_SYMBOL(name) "_" #name
+#define COPY_LABEL(name) ".private_extern " COPY_SYMBOL(name) "\n.alt_entry " COPY_SYMBOL(name) "\n" COPY_SYMBOL(name) ":\n"
+#else
+#define COPY_SYMBOL(name) #name
+#define COPY_LABEL(name) ".globl " COPY_SYMBOL(name) "\n.hidden " COPY_SYMBOL(name) "\n" COPY_SYMBOL(name) ":\n"
+#endif
+
 __asm__(
+#ifdef __APPLE__
+    ".text\n"
+    ".p2align 4\n"
+    ".private_extern _GuestFaultCopyBytes\n"
+    "_GuestFaultCopyBytes:\n"
+    "    movq %rdx, %rcx\n"
+    "    cmpq $8, %rcx\n"
+    "    jb 1f\n"
+    "    movq %rsi, %rax\n"
+    "    orq %rdi, %rax\n"
+    "    testb $7, %al\n"
+    "    jnz 1f\n"
+    COPY_LABEL(GuestFaultCopyWordLoad)
+    "    movq (%rsi), %rax\n"
+    COPY_LABEL(GuestFaultCopyWordStore)
+    "    movq %rax, (%rdi)\n"
+    "    addq $8, %rsi\n"
+    "    addq $8, %rdi\n"
+    "    subq $8, %rcx\n"
+    "    cmpq $8, %rcx\n"
+    "    jae _GuestFaultCopyWordLoad\n"
+    "1:\n"
+#else
     ".pushsection .text\n"
     ".p2align 4\n"
     ".globl GuestFaultCopyBytes\n"
@@ -31,20 +70,18 @@ __asm__(
     "    cmpq $4, %rcx\n"
     "    ja GuestFaultCopyAccess\n"
     "    je .LGuestFaultCopyWord\n"
+#endif
     "    testq %rcx, %rcx\n"
-    "    jz GuestFaultCopyResume\n"
-    ".globl GuestFaultCopyLoad\n"
-    ".hidden GuestFaultCopyLoad\n"
-    "GuestFaultCopyLoad:\n"
+    "    jz " COPY_SYMBOL(GuestFaultCopyResume) "\n"
+    COPY_LABEL(GuestFaultCopyLoad)
     "    movb (%rsi), %al\n"
-    ".globl GuestFaultCopyStore\n"
-    ".hidden GuestFaultCopyStore\n"
-    "GuestFaultCopyStore:\n"
+    COPY_LABEL(GuestFaultCopyStore)
     "    movb %al, (%rdi)\n"
     "    incq %rsi\n"
     "    incq %rdi\n"
     "    decq %rcx\n"
-    "    jnz GuestFaultCopyLoad\n"
+    "    jnz " COPY_SYMBOL(GuestFaultCopyLoad) "\n"
+#ifdef __linux__
     "    jmp GuestFaultCopyResume\n"
     ".LGuestFaultCopyWord:\n"
     "    movq %rsi, %rax\n"
@@ -65,14 +102,19 @@ __asm__(
     ".hidden GuestFaultCopyAccess\n"
     "GuestFaultCopyAccess:\n"
     "    rep movsb\n"
-    ".globl GuestFaultCopyResume\n"
-    ".hidden GuestFaultCopyResume\n"
-    "GuestFaultCopyResume:\n"
+#endif
+    COPY_LABEL(GuestFaultCopyResume)
     "    movq %rcx, %rax\n"
     "    ret\n"
+#ifdef __linux__
     ".cfi_endproc\n"
     ".size GuestFaultCopyBytes, .-GuestFaultCopyBytes\n"
-    ".popsection\n");
+    ".popsection\n"
+#endif
+);
+
+#undef COPY_LABEL
+#undef COPY_SYMBOL
 
 namespace {
 
@@ -80,9 +122,15 @@ constexpr int CopySignals[] = {SIGSEGV, SIGBUS};
 constexpr unsigned SegvSlot = 1u << 0;
 constexpr unsigned AllSlots = (1u << std::size(CopySignals)) - 1;
 
+#ifdef __APPLE__
+using InstallerId = pthread_t;
+#else
+using InstallerId = pid_t;
+#endif
+
 struct sigaction g_previous[2][std::size(CopySignals)]{};
 std::atomic<int> g_active{0};
-std::atomic<pid_t> g_installer{0};
+std::atomic<InstallerId> g_installer{};
 std::atomic<unsigned> g_pending{0};
 std::atomic<bool> g_ready{false};
 
@@ -104,12 +152,20 @@ void Chain(int signal, siginfo_t* info, void* context) {
         previous.sa_handler(signal);
         return;
     }
+#ifdef __APPLE__
+    if (previous.sa_handler == SIG_IGN) return;
+#else
     if (info != nullptr && info->si_code <= 0 && previous.sa_handler == SIG_IGN) return;
+#endif
     struct sigaction fallback{};
     fallback.sa_handler = SIG_DFL;
     sigemptyset(&fallback.sa_mask);
     sigaction(signal, &fallback, nullptr);
+#ifdef __APPLE__
+    raise(signal);
+#else
     if (info != nullptr && info->si_code <= 0) raise(signal);
+#endif
 }
 
 void OnCopyFault(int signal, siginfo_t* info, void* context) {
@@ -144,8 +200,12 @@ bool InstallOwned(unsigned slots) {
 }
 
 bool Install(unsigned slots) {
+#ifdef __APPLE__
+    const auto self = pthread_self();
+#else
     const auto self = static_cast<pid_t>(syscall(SYS_gettid));
-    for (pid_t expected = 0; !g_installer.compare_exchange_weak(expected, self, std::memory_order_acquire); expected = 0) {
+#endif
+    for (InstallerId expected{}; !g_installer.compare_exchange_weak(expected, self, std::memory_order_acquire); expected = {}) {
         if (expected == self) {
             g_pending.fetch_or(slots, std::memory_order_release);
             return true;
@@ -156,7 +216,7 @@ bool Install(unsigned slots) {
         installed = InstallOwned(slots);
         slots = g_pending.exchange(0, std::memory_order_acquire);
     } while (installed && slots != 0);
-    g_installer.store(0, std::memory_order_release);
+    g_installer.store({}, std::memory_order_release);
     return installed;
 }
 
@@ -182,16 +242,39 @@ void Reinstall() {
 }
 
 bool Copy(void* destination, const void* source, std::size_t bytes) {
+#ifdef __APPLE__
+    constexpr auto UserAddressEnd = std::uintptr_t{1} << 47;
+    const auto to = reinterpret_cast<std::uintptr_t>(destination);
+    const auto from = reinterpret_cast<std::uintptr_t>(source);
+    if (to >= UserAddressEnd || from >= UserAddressEnd || bytes > UserAddressEnd - to || bytes > UserAddressEnd - from) return false;
+#endif
     return GuestFaultCopyBytes(destination, source, bytes) == 0;
 }
 
 bool Resume(const siginfo_t* info, void* context) {
     if (info == nullptr || context == nullptr || info->si_code <= 0) return false;
     if (info->si_signo != SIGSEGV && info->si_signo != SIGBUS) return false;
-    auto& registers = static_cast<ucontext_t*>(context)->uc_mcontext.gregs;
-    const auto instruction = registers[REG_RIP];
-    if (instruction != reinterpret_cast<greg_t>(GuestFaultCopyAccess) && instruction != reinterpret_cast<greg_t>(GuestFaultCopyLoad) && instruction != reinterpret_cast<greg_t>(GuestFaultCopyStore) && instruction != reinterpret_cast<greg_t>(GuestFaultCopyWordLoad) && instruction != reinterpret_cast<greg_t>(GuestFaultCopyWordStore)) return false;
-    registers[REG_RIP] = reinterpret_cast<greg_t>(GuestFaultCopyResume);
+#ifdef __APPLE__
+    const auto machine = static_cast<ucontext_t*>(context)->uc_mcontext;
+    if (info->si_code >= SI_USER || machine == nullptr) return false;
+    auto& rip = machine->__ss.__rip;
+#else
+    auto& rip = static_cast<ucontext_t*>(context)->uc_mcontext.gregs[REG_RIP];
+#endif
+    using Instruction = decltype(+rip);
+    const auto instruction = rip;
+#ifdef __APPLE__
+    const bool load = instruction == reinterpret_cast<Instruction>(GuestFaultCopyLoad) ||
+        instruction == reinterpret_cast<Instruction>(GuestFaultCopyWordLoad);
+    const bool store = instruction == reinterpret_cast<Instruction>(GuestFaultCopyStore) ||
+        instruction == reinterpret_cast<Instruction>(GuestFaultCopyWordStore);
+    if ((!load && !store) || reinterpret_cast<std::uintptr_t>(info->si_addr) != (load ? machine->__ss.__rsi : machine->__ss.__rdi)) return false;
+#else
+    if (instruction != reinterpret_cast<Instruction>(GuestFaultCopyLoad) && instruction != reinterpret_cast<Instruction>(GuestFaultCopyStore) &&
+        instruction != reinterpret_cast<Instruction>(GuestFaultCopyWordLoad) && instruction != reinterpret_cast<Instruction>(GuestFaultCopyWordStore) &&
+        instruction != reinterpret_cast<Instruction>(GuestFaultCopyAccess)) return false;
+#endif
+    rip = reinterpret_cast<Instruction>(GuestFaultCopyResume);
     return true;
 }
 

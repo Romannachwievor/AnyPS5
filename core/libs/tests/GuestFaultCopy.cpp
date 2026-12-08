@@ -1,6 +1,7 @@
 #include "prx/libc/include/General.hpp"
 #include "prx/libkernel/include/Api.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <csignal>
@@ -68,6 +69,9 @@ static void RequireEarlierHandlerKeepsOtherFaults() {
         action.sa_flags = SA_SIGINFO;
         sigemptyset(&action.sa_mask);
         if (sigaction(SIGSEGV, &action, nullptr) != 0) _exit(2);
+#ifdef __APPLE__
+        if (sigaction(SIGBUS, &action, nullptr) != 0) _exit(2);
+#endif
         int value = 0;
         if (GuestCopyIn_nid_no_patch(&value, Unmapped, sizeof(value))) _exit(4);
         if (GuestCopyOut_nid_no_patch(Unmapped, &value, sizeof(value))) _exit(5);
@@ -256,6 +260,11 @@ static void RequireThreads() {
 }
 
 static void RequireShortFaultPrefixes() {
+#ifdef __APPLE__
+    const bool requireFullPrefix = std::getenv("APS5_GUEST_COPY_SYSCALL") == nullptr;
+#else
+    constexpr bool requireFullPrefix = true;
+#endif
     const long page = sysconf(_SC_PAGESIZE);
     Require(page > 64);
     auto* pages = static_cast<unsigned char*>(mmap(nullptr, page * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
@@ -274,11 +283,22 @@ static void RequireShortFaultPrefixes() {
             errno = 71;
             Require(!GuestCopyIn_nid_no_patch(buffer, pages + page - prefix, bytes));
             Require(errno == 71);
-            for (std::size_t index = 0; index < sizeof(buffer); ++index) Require(buffer[index] == (index < prefix ? 0x5a : 0xcc));
+            if (requireFullPrefix) {
+                for (std::size_t index = 0; index < sizeof(buffer); ++index) Require(buffer[index] == (index < prefix ? 0x5a : 0xcc));
+            } else {
+                auto* untouched = std::find(buffer, buffer + prefix, 0xcc);
+                Require(std::all_of(buffer, untouched, [](unsigned char value) { return value == 0x5a; }));
+                Require(std::all_of(untouched, buffer + sizeof(buffer), [](unsigned char value) { return value == 0xcc; }));
+            }
             for (std::size_t index = 0; index < bytes; ++index) buffer[index] = static_cast<unsigned char>(index * 13 + 1);
             Require(!GuestCopyOut_nid_no_patch(pages + page - prefix, buffer, bytes));
             Require(errno == 71);
-            for (std::size_t index = 0; index < prefix; ++index) Require(pages[page - prefix + index] == buffer[index]);
+            bool copying = true;
+            for (std::size_t index = 0; index < prefix; ++index) {
+                const auto copied = pages[page - prefix + index];
+                if (!requireFullPrefix && copied != buffer[index]) copying = false;
+                Require(copied == (copying ? buffer[index] : 0x5a));
+            }
             std::memset(pages + page - prefix, 0x5a, prefix);
         }
     }
